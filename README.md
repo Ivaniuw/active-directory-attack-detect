@@ -1,0 +1,50 @@
+# AD Attack → Detect Lab
+
+Home lab where I attack my own Active Directory domain from Kali, check what Wazuh actually sees, write a detection for the gap, and retest it.
+
+**Status:** stage 1 (lab build) done · stage 2 (attacks) in progress: 1 of 3 done.
+
+## Detections
+
+| # | Technique | MITRE | Out-of-the-box Wazuh | My rule | Retest |
+|---|---|---|---|---|---|
+| 0 | Bulk account creation | [T1136.002](https://attack.mitre.org/techniques/T1136/002/) | ~990 separate level-8 alerts, no correlation | [`100130`](rules/local_rules.xml) | 25 accounts → 1 alert |
+| 1 | Password spraying | [T1110.003](https://attack.mitre.org/techniques/T1110/003/) | ~1,970 separate level-5 alerts, brute-force rule silent | [`100140`](rules/local_rules.xml) | 123 alerts → 1 (after adding `ignore`) |
+| 2 | Kerberoasting | [T1558.003](https://attack.mitre.org/techniques/T1558/003/) | 4769 logged on the DC, **no alert at all** | planned | — |
+| 3 | DCSync | [T1003.006](https://attack.mitre.org/techniques/T1003/006/) | — | planned | — |
+
+Rules: [`rules/local_rules.xml`](rules/local_rules.xml) · Screenshots: [`images/`](images/)
+
+![Rule 100140: 123 alerts without ignore, 1 alert with it](images/spray-100140-histogram-123-to-1.png)
+
+## Lab (built 22.11.2026)
+
+| VM | Role | Network |
+|---|---|---|
+| DC01 — Windows Server 2022 | Domain controller + DNS for `lab.local` | 10.10.10.10 (static) |
+| WS01 — Windows 11 Enterprise | Domain-joined workstation | DHCP, DNS → DC01 |
+| Wazuh 4.14.10 | SIEM (manager, indexer, dashboard) | 10.10.10.5 (ADLab) + home LAN for the dashboard |
+| Kali | Attacker | 10.10.10.6 (ADLab) |
+
+- Isolated VirtualBox NAT network `ADLab` (10.10.10.0/24): the vulnerable domain is not on my home LAN.
+- Audit via a dedicated GPO `LAB-Audit-Policy` (not Default Domain Policy): 8 advanced audit subcategories (Kerberos 4768/4769, credential validation 4776, logon 4624/4625, account and group management, DS access 4662, process creation 4688 with command line).
+- Sysmon (SwiftOnSecurity config) + Wazuh agent on DC01 and WS01, own agent group `ad`.
+- BadBlood (code reviewed before running, SHA-256 pinned, LAPS binaries signed by Microsoft): 993 users, 247 groups, 51 computers, 50 accounts with SPNs, 72 without Kerberos pre-auth.
+
+## What I found while building it
+
+- **Blind spot:** DC01 logs 4769 (Kerberos service ticket) — confirmed with `Get-WinEvent` — but Wazuh shows nothing: no default rule turns a successful 4769 into an alert. Kerberoasting would be invisible out of the box.
+- **No correlation:** BadBlood created ~990 accounts in 5 minutes → 990 separate alerts, none of them saying "this is unusual". → rule `100130`.
+- **Noise:** most 4624 / 4769 events are the DC's own machine account (`DC01$`); detections must exclude `$` accounts and `krbtgt`.
+- **Host problem:** VMs hung (Windows 11 setup stuck at 51%, a live snapshot froze). Root cause in `VBox.log`: `fall back to NEM: AMD-V is not available` — VBS / Windows Hello Enhanced Sign-in Security on the host kept Hyper-V running. `hypervisorlaunchtype off` alone was not enough; VBS had to be disabled too.
+
+## Lessons so far
+
+- A correlation rule without a cooldown (`ignore`) becomes a noise source itself — both `100130` and `100140` taught me that.
+- Spraying is the mirror image of brute force: one failure on many accounts instead of many failures on one. A rule built for one is blind to the other.
+
+## Known lab trade-offs
+
+- Self-signed certificate on the Wazuh dashboard; the dashboard is reachable only from my home LAN.
+- Domain lockout policy disabled for the lab.
+- Host VBS / Memory integrity disabled during lab sessions and restored afterwards.

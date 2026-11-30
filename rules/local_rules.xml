@@ -1,0 +1,40 @@
+<!--
+  Custom Wazuh rules from the AD attack -> detect lab (lab.local).
+  Wazuh 4.14.10. Add to /var/ossec/etc/rules/local_rules.xml on the manager,
+  then: sudo systemctl restart wazuh-manager
+-->
+
+<!-- Detection #0: bulk account creation (BadBlood: ~990 accounts in 5 minutes) -->
+<group name="local,windows,account_management,">
+
+  <!-- 10x rule 60109 (4720/4722 account created/enabled) by the same actor in 2 minutes.
+       ignore=300: one alert per burst, not one per 10 accounts. -->
+  <rule id="100130" level="12" frequency="10" timeframe="120" ignore="300">
+    <if_matched_sid>60109</if_matched_sid>
+    <same_field>win.eventdata.subjectUserName</same_field>
+    <description>Bulk account creation: 10+ accounts created or enabled by $(win.eventdata.subjectUserName) in 2 minutes</description>
+    <mitre>
+      <id>T1136.002</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- Attack 1: password spraying (one password against every account) -->
+<group name="local,windows,authentication_failures,">
+
+  <!-- 8x rule 60122 (4625 failed logon) from the SAME source IP against DIFFERENT accounts in 60 s.
+       Brute force = many failures on one account (same_field targetUserName).
+       Spraying is the mirror image = one failure on many accounts (different_field).
+       Without ignore this fired 123 times on one spray; ignore=300 -> 1 alert. -->
+  <rule id="100140" level="12" frequency="8" timeframe="60" ignore="300">
+    <if_matched_sid>60122</if_matched_sid>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <different_field>win.eventdata.targetUserName</different_field>
+    <description>Possible password spraying from $(win.eventdata.ipAddress)</description>
+    <mitre>
+      <id>T1110.003</id>
+    </mitre>
+  </rule>
+
+</group>
