@@ -13,7 +13,18 @@ Home lab where I attack my own Active Directory domain from Kali, check what Waz
 | 2 | Kerberoasting | [T1558.003](https://attack.mitre.org/techniques/T1558/003/) | 4769 logged on the DC, **no alert at all** | planned | — |
 | 3 | DCSync | [T1003.006](https://attack.mitre.org/techniques/T1003/006/) | — | planned | — |
 
-Rules: [`rules/local_rules.xml`](rules/local_rules.xml) · Screenshots: [`images/`](images/)
+Rules: [`rules/local_rules.xml`](rules/local_rules.xml) · Sigma: [`rules/sigma/`](rules/sigma/) · Screenshots: [`images/`](images/)
+
+**Sigma version of `100140`:** [`password_spraying_same_source.yml`](rules/sigma/password_spraying_same_source.yml) — a base rule for 4625 plus a `value_count` correlation (8+ distinct `TargetUserName` per `IpAddress` in 1 minute). Validated with pySigma 2.2.0 (0 issues). Converted to Splunk it becomes:
+
+```
+EventID=4625
+| bin _time span=1m
+| stats dc(TargetUserName) as value_count by _time IpAddress
+| search value_count >= 8
+```
+
+Wazuh `ignore="300"` (one alert per spray) has no equivalent in the Sigma correlation spec, so suppression has to be set in the SIEM that runs the converted rule.
 
 ![Rule 100140: 123 alerts without ignore, 1 alert with it](images/spray-100140-histogram-123-to-1.png)
 
