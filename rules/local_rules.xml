@@ -38,3 +38,24 @@
   </rule>
 
 </group>
+
+<!-- Attack 2: Kerberoasting (request RC4 service tickets for SPN accounts, crack offline) -->
+<group name="local,windows,kerberos,">
+
+  <!-- The DC logs every 4769 and Wazuh receives/decodes them all, yet nothing alerts:
+       stock rule 92651 (level 0) matches any successful REMOTE 4769 and silences it below
+       the alert threshold. This child of 92651 re-escalates the Kerberoast signature -
+       4769 + RC4 encryption (0x17) - excluding machine accounts ($) and krbtgt.
+       Retest: attack -> 0 alerts out of the box -> 49 level-12 alerts. -->
+  <rule id="100150" level="12">
+    <if_sid>92651</if_sid>
+    <field name="win.system.eventID">^4769$</field>
+    <field name="win.eventdata.ticketEncryptionType">^0x17$</field>
+    <field name="win.eventdata.serviceName" negate="yes" type="pcre2">krbtgt$|\$$</field>
+    <description>Possible Kerberoasting: RC4 service ticket for $(win.eventdata.serviceName) from $(win.eventdata.ipAddress)</description>
+    <mitre>
+      <id>T1558.003</id>
+    </mitre>
+  </rule>
+:q!
+</group>
