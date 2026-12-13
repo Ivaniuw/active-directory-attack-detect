@@ -2,7 +2,7 @@
 
 Home lab where I attack my own Active Directory domain from Kali, check what Wazuh actually sees, write a detection for the gap, and retest it.
 
-**Status:** stage 1 (lab build) done · stage 2 (attacks) in progress: 2 of 3 done.
+**Status:** stage 1 (lab build) done · stage 2 (attacks) done: 3 of 3 (short version) · stage 3 (packaging) in progress.
 
 ## Detections
 
@@ -11,7 +11,9 @@ Home lab where I attack my own Active Directory domain from Kali, check what Waz
 | 0 | Bulk account creation | [T1136.002](https://attack.mitre.org/techniques/T1136/002/) | ~990 separate level-8 alerts, no correlation | [`100130`](rules/local_rules.xml) | 25 accounts → 1 alert |
 | 1 | Password spraying | [T1110.003](https://attack.mitre.org/techniques/T1110/003/) | ~1,970 separate level-5 alerts, brute-force rule silent | [`100140`](rules/local_rules.xml) | 123 alerts → 1 (after adding `ignore`) |
 | 2 | Kerberoasting | [T1558.003](https://attack.mitre.org/techniques/T1558/003/) | events received & decoded, but stock rule `92651` downgrades remote 4769 to **level 0** → no alert | [`100150`](rules/local_rules.xml) | 0 alerts → 49 (level 12) |
-| 3 | DCSync | [T1003.006](https://attack.mitre.org/techniques/T1003/006/) | — | planned | — |
+| 3 | DCSync | [T1003.006](https://attack.mitre.org/techniques/T1003/006/) | no stock rule matches 4662 at all — thousands of replication events received, **0 alerts** | [`100160`](rules/local_rules.xml) + [`100161`](rules/local_rules.xml) | ~1,800 level-3 events → **1** level-13 alert |
+
+Write-ups: [`attacks/`](attacks/) — [DCSync](attacks/03-dcsync.md).
 
 Rules: [`rules/local_rules.xml`](rules/local_rules.xml) · Sigma: [`rules/sigma/`](rules/sigma/) · Screenshots: [`images/`](images/)
 
@@ -45,14 +47,17 @@ Wazuh `ignore="300"` (one alert per spray) has no equivalent in the Sigma correl
 ## What I found while building it
 
 - **Blind spot (Kerberoasting):** the DC logs every 4769 and Wazuh *receives and decodes all of them* (confirmed via `logall_json` → archives) — yet no alert fires. Root cause is not a missing rule: a stock Wazuh rule (`92651`, level 0) matches any successful **remote** 4769 and silences it to level 0, below the alert threshold. So the attack hides because a built-in rule actively masks it. My rule `100150` re-escalates RC4 service tickets (`0x17`), excluding machine accounts (`$`) and `krbtgt`, back to level 12.
+- **Blind spot (DCSync):** a non-DC account with replication rights (a common misconfiguration) ran `secretsdump` and pulled every NTLM hash, including `krbtgt`, without touching LSASS. The DC logged 5,000+ 4662 replication events and Wazuh received them all, but **no stock rule matches 4662** (the only one is FortiMail `44662`) → 0 alerts. `100160` (level 3) flags any replication by a non-`$` account; `100161` (level 13) escalates a burst to one alert. Stock rule `92652` did flag the attacker's NTLM logons as *possible pass-the-hash* (level 6) — it saw the login, not the replication.
 - **No correlation:** BadBlood created ~990 accounts in 5 minutes → 990 separate alerts, none of them saying "this is unusual". → rule `100130`.
 - **Noise:** most 4624 / 4769 events are the DC's own machine account (`DC01$`); detections must exclude `$` accounts and `krbtgt`.
 - **Host problem:** VMs hung (Windows 11 setup stuck at 51%, a live snapshot froze). Root cause in `VBox.log`: `fall back to NEM: AMD-V is not available` — VBS / Windows Hello Enhanced Sign-in Security on the host kept Hyper-V running. `hypervisorlaunchtype off` alone was not enough; VBS had to be disabled too.
 
 ## Lessons so far
 
-- A correlation rule without a cooldown (`ignore`) becomes a noise source itself — both `100130` and `100140` taught me that.
+- A correlation rule without a cooldown (`ignore`) becomes a noise source itself — `100130`, `100140`, and DCSync's `100160` all fired thousands of times for one attack.
+- But don't apply that cooldown blindly: for DCSync a single replication by a non-DC account is already malicious, so the per-event rule stays active (it catches a stealthy krbtgt-only dump) and only the bulk escalation (`100161`) is throttled. Spraying needs correlation because one failed login is benign; DCSync does not.
 - Spraying is the mirror image of brute force: one failure on many accounts instead of many failures on one. A rule built for one is blind to the other.
+- `same_field` on a nested `win.eventdata.*` field does not always group events in the correlation engine — it worked for `ipAddress` (`100140`) but not for `subjectUserName` (`100161`). Verify grouping per field, don't assume.
 
 ## Known lab trade-offs
 

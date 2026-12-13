@@ -59,3 +59,43 @@
   </rule>
 
 </group>
+
+<!-- Attack 3: DCSync (impersonate a DC and pull secrets via DRSUAPI replication) -->
+<group name="local,windows,dcsync,">
+
+  <!-- DCSync is invisible out of the box: no stock Windows rule matches event 4662.
+       The only 4662 rule in the stock set is FortiMail 44662. The DC logs thousands of
+       4662 Directory Service Access events (confirmed via logall_json -> archives: 5,000+
+       with the replication GUIDs), yet nothing alerts. Needs a SACL on the domain object
+       auditing the replication extended rights 1131f6aa / 1131f6ad for Everyone.
+       100160 is a building block (level 3): a replication request by a non-DC account is
+       already malicious, so even a single stealthy krbtgt-only DCSync is recorded.
+       Machine accounts ($) replicate legitimately and are excluded. -->
+  <rule id="100160" level="3">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">4662</field>
+    <field name="win.eventdata.properties" type="pcre2">1131f6a[ad]</field>
+    <field name="win.eventdata.subjectUserName" negate="yes" type="pcre2">\$$</field>
+    <description>Possible DCSync: replication request by $(win.eventdata.subjectUserName)</description>
+    <mitre>
+      <id>T1003.006</id>
+    </mitre>
+  </rule>
+
+  <!-- Escalation: a burst of replication requests = a full domain dump. secretsdump
+       -just-dc-ntlm fired ~1,800 of 100160 in seconds; this raises ONE level-13 alert per
+       attack instead of thousands. Unlike spraying the per-event rule is NOT silenced -
+       a single replication is already an attack - so the cooldown only throttles the bulk
+       escalation.
+       Gotcha: same_field win.eventdata.subjectUserName did NOT group here (nested
+       eventchannel field not resolved by the correlation engine; it worked for ipAddress
+       in 100140). Grouping dropped - fine for a single attacker, revisit for many accounts. -->
+  <rule id="100161" level="13" frequency="6" timeframe="40" ignore="300">
+    <if_matched_sid>100160</if_matched_sid>
+    <description>Possible DCSync (bulk domain replication) by $(win.eventdata.subjectUserName)</description>
+    <mitre>
+      <id>T1003.006</id>
+    </mitre>
+  </rule>
+
+</group>
