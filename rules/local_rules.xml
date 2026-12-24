@@ -99,3 +99,64 @@
   </rule>
 
 </group>
+
+<!-- Attack 4: Honeytokens (identity-based detection, near-zero false positives) -->
+<group name="local,windows,honeytoken,">
+
+  <!-- Decoy SPN account svc_sql_honey. It backs no real service, so no legitimate
+       Kerberos client ever requests a ticket for it. Any 4769 naming it is therefore
+       malicious by definition - a Kerberoast run (GetUserSPNs) pulls every SPN in the
+       domain, this honey SPN included. Unlike behavioural rule 100150 (fires on all RC4
+       tickets, legit ones too), this is identity-based: near-zero FP -> level 14, and it
+       answers WHO, not just WHAT. Child of 92651 (the stock 4769 rule that silences the
+       event to level 0), matched regardless of encryption type so it also catches an
+       AES request for the decoy. -->
+  <rule id="100170" level="14">
+    <if_sid>92651</if_sid>
+    <field name="win.system.eventID">^4769$</field>
+    <field name="win.eventdata.serviceName">^svc_sql_honey$</field>
+    <description>Honeytoken hit: Kerberos ticket requested for decoy account $(win.eventdata.serviceName) from $(win.eventdata.ipAddress)</description>
+    <mitre>
+      <id>T1558.003</id>
+    </mitre>
+  </rule>
+
+  <!-- Decoy admin account backup_admin. A juicy name + a password-hint description
+       ("password in KeePass") lures an attacker enumerating accounts. Nobody logs in as
+       it legitimately, so any failed logon (4625) naming it is an attack. Child of 60122
+       (stock 4625). Identity-based -> level 14. -->
+  <rule id="100180" level="14">
+    <if_sid>60122</if_sid>
+    <field name="win.system.eventID">^4625$</field>
+    <field name="win.eventdata.targetUserName">^backup_admin$</field>
+    <description>Honeytoken hit: login attempt for decoy admin account $(win.eventdata.targetUserName) from $(win.eventdata.ipAddress)</description>
+    <mitre>
+      <id>T1078</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<!-- Ghost SPN: an attacker with write access adds a servicePrincipalName to a normal
+     account, Kerberoasts it, then removes the SPN. A honey SPN can't see this (the
+     attacker uses a real account), so this watches the CHANGE instead. -->
+<group name="local,windows,ghost_spn,">
+
+  <!-- 5136 (directory service object modified) where the changed attribute is
+       servicePrincipalName. Behavioural, not identity-based: SPN changes can be
+       legitimate (service-account provisioning), so in production exclude known admin /
+       provisioning accounts. Child of stock rule 60229.
+       Gotcha (lab): 5136 never fired at first - the LAB-Audit-Policy GPO
+       (SCENoApplyLegacyAuditPolicy=1) silently overrode auditpol and forced "Directory
+       Service Changes" to No Auditing. Rule was ready; the event never came. Fixed by
+       adding the subcategory to the GPO's audit.csv. -->
+  <rule id="100190" level="14">
+    <if_sid>60229</if_sid>
+    <field name="win.eventdata.attributeLDAPDisplayName">^servicePrincipalName$</field>
+    <description>Possible Ghost SPN: servicePrincipalName modified on $(win.eventdata.objectDN) by $(win.eventdata.subjectUserName)</description>
+    <mitre>
+      <id>T1558.003</id>
+    </mitre>
+  </rule>
+
+</group>
